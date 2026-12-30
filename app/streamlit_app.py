@@ -247,7 +247,22 @@ st.markdown(
 # -----------------------------------------------------------------------------
 @st.cache_data
 def get_data():
-    return load_and_clean_data(os.path.join(PROJECT_ROOT, "data", "creditcard.csv"))
+    full_path = os.path.join(PROJECT_ROOT, "data", "creditcard.csv")
+    sample_path = os.path.join(PROJECT_ROOT, "outputs", "sample_transactions.csv")
+    if os.path.exists(full_path):
+        return load_and_clean_data(full_path), False
+    elif os.path.exists(sample_path):
+        return pd.read_csv(sample_path), True
+    return pd.DataFrame(columns=FEATURE_COLUMNS + ["Class"]), True
+
+
+@st.cache_data
+def get_dataset_summary():
+    summary_path = os.path.join(PROJECT_ROOT, "outputs", "dataset_summary.json")
+    if os.path.exists(summary_path):
+        with open(summary_path, "r") as f:
+            return json.load(f)
+    return None
 
 
 @st.cache_resource
@@ -288,12 +303,14 @@ def show_chart(filename: str, caption: str = ""):
         st.warning(f"Chart not found: `{filename}`. Run the EDA notebook or `src/evaluate_model.py` first.")
 
 
-df = get_data()
+df, is_sample_mode = get_data()
+dataset_summary = get_dataset_summary()
 model = get_trained_model()
 metrics_df, best_summary = get_metrics()
 
 best_name = best_summary.get("best_model", "Random Forest")
 best_pr_auc = best_summary.get("best_pr_auc", "0.8014")
+record_count = dataset_summary["total_tx"] if dataset_summary else len(df)
 
 # -----------------------------------------------------------------------------
 # Sidebar Navigation
@@ -320,7 +337,7 @@ st.sidebar.markdown(
         <div class="sb-k">Test PR-AUC</div>
         <div class="sb-v sb-accent">{best_pr_auc}</div>
         <div class="sb-k">Clean Records</div>
-        <div class="sb-v">{len(df):,}</div>
+        <div class="sb-v">{record_count:,}</div>
     </div>
     """,
     unsafe_allow_html=True,
@@ -336,11 +353,18 @@ if page == "Overview":
         "Machine learning system for identifying fraudulent transactions and supporting financial risk decisions.",
     )
 
-    total_tx = len(df)
-    fraud_tx = int(df["Class"].sum())
-    legit_tx = total_tx - fraud_tx
-    fraud_pct = (fraud_tx / total_tx) * 100
-    total_amount = df["Amount"].sum()
+    if dataset_summary:
+        total_tx = dataset_summary["total_tx"]
+        fraud_tx = dataset_summary["fraud_tx"]
+        legit_tx = dataset_summary["legit_tx"]
+        fraud_pct = dataset_summary["fraud_pct"]
+        total_amount = dataset_summary["total_amount"]
+    else:
+        total_tx = len(df)
+        fraud_tx = int(df["Class"].sum())
+        legit_tx = total_tx - fraud_tx
+        fraud_pct = (fraud_tx / total_tx) * 100 if total_tx else 0.0
+        total_amount = df["Amount"].sum()
 
     st.markdown(
         f"""
@@ -394,10 +418,10 @@ if page == "Overview":
         st.markdown('<div class="panel"><div class="panel-title">Pipeline Highlights</div>', unsafe_allow_html=True)
         st.markdown(
             """
-            - **Data Quality:** 1,081 duplicates removed before splitting to avoid leakage.
-            - **Imbalance Handling:** `class_weight="balanced"` across all classifiers.
-            - **Winning Model:** Random Forest (`PR-AUC = 0.8014`, `Precision = 82.6%`).
-            - **Actionable Risk Tiers:** Automated mapping to **Low**, **Medium**, and **High**.
+- **Data Quality:** 1,081 duplicates removed before splitting to avoid leakage.
+- **Imbalance Handling:** `class_weight="balanced"` across all classifiers.
+- **Winning Model:** Random Forest (`PR-AUC = 0.8014`, `Precision = 82.6%`).
+- **Actionable Risk Tiers:** Automated mapping to **Low**, **Medium**, and **High**.
             """
         )
         st.markdown("</div>", unsafe_allow_html=True)
@@ -412,22 +436,28 @@ elif page == "Exploratory Data Analysis":
         "Interactive amount filtering and visual analysis across cleaned credit card records.",
     )
 
-    st.markdown('<div class="panel"><div class="panel-title">Filter by Transaction Amount</div>', unsafe_allow_html=True)
-    max_amt = float(df["Amount"].quantile(0.99))
-    amt_range = st.slider(
-        "Amount Range ($)",
-        min_value=0.0,
-        max_value=round(max_amt, 2),
-        value=(0.0, round(max_amt, 2)),
-    )
-    filtered_df = df[(df["Amount"] >= amt_range[0]) & (df["Amount"] <= amt_range[1])]
-    f_rate = (filtered_df["Class"].mean() * 100) if len(filtered_df) > 0 else 0.0
+    if is_sample_mode:
+        st.info(
+            "Running in **Cloud Demo Mode**: full dataset charts are displayed below. "
+            "Place `data/creditcard.csv` locally to enable the interactive row-level amount slider."
+        )
+    else:
+        st.markdown('<div class="panel"><div class="panel-title">Filter by Transaction Amount</div>', unsafe_allow_html=True)
+        max_amt = float(df["Amount"].quantile(0.99))
+        amt_range = st.slider(
+            "Amount Range ($)",
+            min_value=0.0,
+            max_value=round(max_amt, 2),
+            value=(0.0, round(max_amt, 2)),
+        )
+        filtered_df = df[(df["Amount"] >= amt_range[0]) & (df["Amount"] <= amt_range[1])]
+        f_rate = (filtered_df["Class"].mean() * 100) if len(filtered_df) > 0 else 0.0
 
-    fc1, fc2, fc3 = st.columns(3)
-    fc1.metric("Filtered Transactions", f"{len(filtered_df):,}")
-    fc2.metric("Fraud Count in Range", f"{int(filtered_df['Class'].sum()):,}")
-    fc3.metric("Fraud Rate in Range", f"{f_rate:.4f}%")
-    st.markdown("</div>", unsafe_allow_html=True)
+        fc1, fc2, fc3 = st.columns(3)
+        fc1.metric("Filtered Transactions", f"{len(filtered_df):,}")
+        fc2.metric("Fraud Count in Range", f"{int(filtered_df['Class'].sum()):,}")
+        fc3.metric("Fraud Rate in Range", f"{f_rate:.4f}%")
+        st.markdown("</div>", unsafe_allow_html=True)
 
     c1, c2 = st.columns(2)
     with c1:
@@ -491,9 +521,13 @@ elif page == "Fraud Prediction":
 
     b1, b2, b3, _ = st.columns([1.25, 1.25, 0.9, 2])
     if b1.button("Load Sample Legitimate", use_container_width=True):
-        st.session_state["tx_inputs"] = df[df["Class"] == 0].iloc[0].drop("Class").to_dict()
+        legit_rows = df[df["Class"] == 0]
+        if not legit_rows.empty:
+            st.session_state["tx_inputs"] = legit_rows.iloc[0].drop("Class").to_dict()
     if b2.button("Load Sample Fraud", use_container_width=True):
-        st.session_state["tx_inputs"] = df[df["Class"] == 1].iloc[0].drop("Class").to_dict()
+        fraud_rows = df[df["Class"] == 1]
+        if not fraud_rows.empty:
+            st.session_state["tx_inputs"] = fraud_rows.iloc[0].drop("Class").to_dict()
     if b3.button("Reset Zeros", use_container_width=True):
         st.session_state["tx_inputs"] = {col: 0.0 for col in FEATURE_COLUMNS}
 
@@ -593,22 +627,29 @@ elif page == "Risk Insights":
 
     with col_right:
         st.markdown('<div class="panel"><div class="panel-title">Transaction Amount Summary</div>', unsafe_allow_html=True)
-        amt_stats = (
-            df.groupby("Class")["Amount"]
-            .agg(["count", "mean", "median", "max"])
-            .rename(index={0: "Legitimate (0)", 1: "Fraudulent (1)"})
-            .round(2)
-        )
+        if dataset_summary and "amount_stats" in dataset_summary:
+            amt_stats = (
+                pd.DataFrame.from_dict(dataset_summary["amount_stats"], orient="index")
+                .rename(index={"0": "Legitimate (0)", "1": "Fraudulent (1)"})
+                .round(2)
+            )
+        else:
+            amt_stats = (
+                df.groupby("Class")["Amount"]
+                .agg(["count", "mean", "median", "max"])
+                .rename(index={0: "Legitimate (0)", 1: "Fraudulent (1)"})
+                .round(2)
+            )
         st.dataframe(amt_stats, use_container_width=True)
         st.markdown("</div>", unsafe_allow_html=True)
 
         st.markdown('<div class="panel"><div class="panel-title">Recommended Controls</div>', unsafe_allow_html=True)
         st.markdown(
             """
-            1. **Tiered Decisioning:** Auto-approve `< 30%`, challenge `30%–69%` with OTP/2FA, and review `>= 70%`.
-            2. **Threshold Tuning:** Shift the cutoff based on false-alarm cost vs. missed-fraud cost.
-            3. **Drift Monitoring:** Track PR-AUC over time and retrain periodically on newly labeled disputes.
-            4. **Micro-Charge Alerts:** Watch for repeated small-amount card-testing probes before high-value charges.
+1. **Tiered Decisioning:** Auto-approve `< 30%`, challenge `30%–69%` with OTP/2FA, and review `>= 70%`.
+2. **Threshold Tuning:** Shift the cutoff based on false-alarm cost vs. missed-fraud cost.
+3. **Drift Monitoring:** Track PR-AUC over time and retrain periodically on newly labeled disputes.
+4. **Micro-Charge Alerts:** Watch for repeated small-amount card-testing probes before high-value charges.
             """
         )
         st.markdown("</div>", unsafe_allow_html=True)

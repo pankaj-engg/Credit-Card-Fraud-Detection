@@ -1,0 +1,21 @@
+{
+  "total_tx": 283726,
+  "fraud_tx": 473,
+  "legit_tx": 283253,
+  "fraud_pct": 0.1667,
+  "total_amount": 25102001.68,
+  "amount_stats": {
+    "0": {
+      "count": 283253,
+      "mean": 88.41,
+      "median": 22.0,
+      "max": 25691.16
+    },
+    "1": {
+      "count": 473,
+      "mean": 123.87,
+      "median": 9.82,
+      "max": 2125.87
+    }
+  }
+}
